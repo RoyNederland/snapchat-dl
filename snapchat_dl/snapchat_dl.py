@@ -16,6 +16,8 @@ from snapchat_dl.utils import NoStoriesFound
 from snapchat_dl.utils import strf_time
 from snapchat_dl.utils import UserNotFoundError
 
+VIDEO_EXTENSIONS = {"mp4", "mov", "mkv", "webm"}
+
 
 class SnapchatDL:
     """Interact with Snapchat API to download story."""
@@ -28,6 +30,7 @@ class SnapchatDL:
         sleep_interval=1,
         quiet=False,
         dump_json=False,
+        filename_template="{date}_{snap_id}.{ext}",
     ):
         self.directory_prefix = os.path.abspath(os.path.normpath(directory_prefix))
         self.max_workers = max_workers
@@ -35,6 +38,7 @@ class SnapchatDL:
         self.sleep_interval = sleep_interval
         self.quiet = quiet
         self.dump_json = dump_json
+        self.filename_template = filename_template
         self.endpoint_web = "https://www.snapchat.com/add/{}/"
         self.regexp_web_json = (
             r'<script\s*id="__NEXT_DATA__"\s*type="application\/json">([^<]+)<\/script>'
@@ -43,79 +47,151 @@ class SnapchatDL:
 
     def _api_response(self, username):
         web_url = self.endpoint_web.format(username)
-        return requests.get(
+        response = requests.get(
             web_url,
             headers={
-                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                "User-Agent": (
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                ),
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "en-US,en;q=0.9",
+                # Snapchat's edge returns 403 Forbidden unless Brotli is advertised.
+                "Accept-Encoding": "gzip, deflate, br",
             },
-        ).text
+            timeout=30,
+        )
+        if response.status_code == requests.codes.not_found:
+            raise UserNotFoundError
+        if response.status_code != self.response_ok:
+            raise APIResponseError(f"HTTP {response.status_code} for {web_url}")
+        return response.text
+
+    @staticmethod
+    def _rsc_entries(flight_data):
+        """Yield entry objects from decoded RSC flight data."""
+        decoder = json.JSONDecoder()
+        for match in re.finditer(r'"entry":\{', flight_data):
+            try:
+                entry, _ = decoder.raw_decode(flight_data, match.end() - 1)
+            except ValueError:
+                continue
+            if isinstance(entry, dict):
+                yield entry
+
+    def _web_fetch_story_from_rsc(self, chunks, username):
+        """Extract active story from Next.js App Router RSC flight chunks."""
+        try:
+            flight_data = json.loads('"' + "".join(chunks) + '"')
+        except ValueError as exc:
+            raise APIResponseError from exc
+
+        active_story = None
+        story_href = re.compile(rf"^/@{re.escape(username)}/[^/]+$", re.IGNORECASE)
+        for entry in self._rsc_entries(flight_data):
+            href = entry.get("href", "")
+            playback = entry.get("playback") or {}
+
+            if playback.get("kind") != "story":
+                continue
+            if story_href.match(href):
+                active_story = playback
+                break
+
+        if active_story is None:
+            return [], {"username": username}, [], []
+
+        timestamp = int((active_story.get("dateMs") or 0) / 1000)
+        items = (active_story.get("sequence") or {}).get("items") or []
+        stories = [
+            {
+                "snapId": {"value": item["id"]},
+                "snapUrls": {"mediaUrl": item["src"]},
+                "snapMediaType": 1 if item.get("kind") == "video" else 0,
+                "timestampInSec": {"value": timestamp},
+            }
+            for item in items
+        ]
+
+        return stories, {"username": username}, [], []
 
     def _web_fetch_story(self, username):
-        """Download user stories from Web.
-
-        Args:
-            username (str): Snapchat `username`
-
-        Raises:
-            APIResponseError: API Error
-
-        Returns:
-            (dict, dict): user_info, stories
-        """
+        """Download user stories from Web."""
         response = self._api_response(username)
+
+        # Current profile pages use the Next.js App Router and stream their
+        # data as React Server Component rows via self.__next_f.push().
+        chunks = re.findall(
+            r'self\.__next_f\.push\(\[1,\s*"((?:[^"\\]|\\.)*)"\]\)', response
+        )
+        if chunks:
+            return self._web_fetch_story_from_rsc(chunks, username)
+
+        # Fallback for the legacy __NEXT_DATA__ page format.
         response_json_raw = re.findall(self.regexp_web_json, response)
+        if not response_json_raw:
+            raise APIResponseError
 
         try:
             response_json = json.loads(response_json_raw[0])
+            page_props = response_json["props"]["pageProps"]
+        except (IndexError, KeyError, ValueError) as exc:
+            raise APIResponseError from exc
 
-            def util_web_user_info(content: dict):
-                if "userProfile" in content["props"]["pageProps"]:
-                    user_profile = content["props"]["pageProps"]["userProfile"]
-                    field_id = user_profile["$case"]
-                    return user_profile[field_id]
-                else:
-                    raise UserNotFoundError
+        if "userProfile" not in page_props:
+            raise UserNotFoundError
 
-            def util_web_story(content: dict):
-                story_data = content["props"]["pageProps"].get("story")
-                if isinstance(story_data, dict) and "snapList" in story_data:
-                    return story_data["snapList"]
-                return []
+        user_profile = page_props["userProfile"]
+        field_id = user_profile["$case"]
+        user_info = user_profile[field_id]
 
-            def util_web_extract(content: dict):
-                if "curatedHighlights" in content["props"]["pageProps"]:
-                    return content["props"]["pageProps"]["curatedHighlights"]
-                return list()
+        story_data = page_props.get("story")
+        stories = (
+            story_data.get("snapList", [])
+            if isinstance(story_data, dict)
+            else []
+        )
+        curated_highlights = page_props.get("curatedHighlights", [])
+        spot_highlights = page_props.get("spotHighlights", [])
 
-            user_info = util_web_user_info(response_json)
-            stories = util_web_story(response_json)
-            curatedHighlights = util_web_extract(response_json)
-            spotHighlights = util_web_extract(response_json)
-            return stories, user_info, curatedHighlights, spotHighlights
-        except (IndexError, KeyError, ValueError):
-            raise APIResponseError
+        return stories, user_info, curated_highlights, spot_highlights
+
+    @staticmethod
+    def _resolve_extension(media_type):
+        try:
+            ext = str(MEDIA_TYPE[media_type]).lstrip(".").lower()
+            return ext or "bin"
+        except (IndexError, KeyError, TypeError):
+            return "bin"
+
+    def _build_output_path(self, username, snap_id, timestamp, ext):
+        type_folder = "Videos" if ext in VIDEO_EXTENSIONS else "Images"
+        dir_name = os.path.join(self.directory_prefix, username, type_folder)
+        os.makedirs(dir_name, exist_ok=True)
+
+        date_stamp = strf_time(timestamp, "%Y-%m-%d_%H-%M-%S")
+        safe_snap_id = re.sub(r"[^A-Za-z0-9_-]", "_", str(snap_id))
+        filename = self.filename_template.format(
+            username=username,
+            snap_id=safe_snap_id,
+            date=date_stamp,
+            ext=ext,
+        )
+        return dir_name, os.path.join(dir_name, filename)
 
     def download(self, username):
-        """Download Snapchat Story for `username`.
-
-        Args:
-            username (str): Snapchat `username`
-
-        Returns:
-            [bool]: story downloader
-        """
+        """Download Snapchat Story for `username`."""
         stories, snap_user, *_ = self._web_fetch_story(username)
 
-        if len(stories) == 0:
+        if not stories:
             if not self.quiet:
-                logger.info("\033[91m{}\033[0m has no stories".format(username))
-
+                logger.info(f"\033[91m{username}\033[0m has no stories")
             raise NoStoriesFound
 
         if self.limit_story > -1:
             stories = stories[: self.limit_story]
 
-        logger.info("[+] {} has {} stories".format(username, len(stories)))
+        logger.info(f"[+] {username} has {len(stories)} stories")
 
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=self.max_workers)
         try:
@@ -125,41 +201,22 @@ class SnapchatDL:
                 media_type = media["snapMediaType"]
                 timestamp = int(media["timestampInSec"]["value"])
 
-                # Safely grab extension using list indexing
-                try:
-                    ext = str(MEDIA_TYPE[media_type]).lower()
-                except (IndexError, TypeError):
-                    ext = ""
-
-                # Choose folder based on extension mapping
-                if ext in ["mp4", "mov", "mkv", "webm"]:
-                    type_folder = "Videos"
-                else:
-                    type_folder = "Images"
-
-                # FIX: Removed 'date_str' from the path construction entirely
-                # The path is now strictly: prefix/username/type_folder
-                dir_name = os.path.join(
-                    self.directory_prefix, username, type_folder
-                )
-                os.makedirs(dir_name, exist_ok=True)
-
-                filename = strf_time(timestamp, "%Y-%m-%d_%H-%M-%S {} {}.{}").format(
-                    snap_id, username, MEDIA_TYPE[media_type]
+                ext = self._resolve_extension(media_type)
+                dir_name, media_output = self._build_output_path(
+                    username, snap_id, timestamp, ext
                 )
 
                 if self.dump_json:
-                    filename_json = os.path.join(dir_name, filename + ".json")
                     media_json = dict(media)
                     media_json["snapUser"] = snap_user
-                    dump_response(media_json, filename_json)
+                    dump_response(media_json, media_output + ".json")
 
-                media_output = os.path.join(dir_name, filename)
                 executor.submit(
                     download_url, media_url, media_output, self.sleep_interval
                 )
-
+            executor.shutdown(wait=True)
         except KeyboardInterrupt:
-            executor.shutdown(wait=False)
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
 
-        logger.info("[✔] {} stories downloaded".format(username, len(stories)))
+        logger.info(f"[✔] {username} stories downloaded")
