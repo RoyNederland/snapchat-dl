@@ -1,19 +1,20 @@
 <div align="center">
-  <h1>👻 Snapchat Public Stories Downloader</h1>
-</div>
 
-<div align="center">
+# 👻 Snapchat Public Stories Downloader
 
 Download public Snapchat stories directly from the command line.
 
-[![PyPI Version](https://img.shields.io/pypi/v/snapchat-dl.svg)](https://pypi.org/project/snapchat-dl/)
-[![Python Versions](https://img.shields.io/pypi/pyversions/snapchat-dl)](https://pypi.org/project/snapchat-dl/)
+[![PyPI](https://img.shields.io/pypi/v/snapchat-dl.svg)](https://pypi.org/project/snapchat-dl/)
+[![Python](https://img.shields.io/pypi/pyversions/snapchat-dl)](https://pypi.org/project/snapchat-dl/)
 [![Wheel](https://img.shields.io/pypi/wheel/snapchat-dl)](https://pypi.org/project/snapchat-dl/)
-[![CI](https://img.shields.io/github/actions/workflow/status/skyme5/snapchat-dl/continuous-integration-pip.yml)](https://github.com/skyme5/snapchat-dl/actions)
-[![Code Coverage](https://img.shields.io/codecov/c/github/skyme5/snapchat-dl)](https://codecov.io/gh/skyme5/snapchat-dl)
 [![Downloads](https://static.pepy.tech/badge/snapchat-dl)](https://pepy.tech/project/snapchat-dl)
+<br>
+[![CI](https://img.shields.io/github/actions/workflow/status/skyme5/snapchat-dl/continuous-integration-pip.yml)](https://github.com/skyme5/snapchat-dl/actions)
+[![Coverage](https://img.shields.io/codecov/c/github/skyme5/snapchat-dl)](https://codecov.io/gh/skyme5/snapchat-dl)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![Code Style](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+
+[Features](#features) · [Installation](#installation) · [Usage](#usage) · [Output](#output-structure) · [License](#license)
 
 </div>
 
@@ -21,138 +22,76 @@ Download public Snapchat stories directly from the command line.
 
 ## Features
 
-- Download public Snapchat stories
-- Monitor accounts for new uploads
-- Batch download multiple usernames
-- Save story metadata as JSON
-- Parallel downloads for improved speed
-- Clipboard story link detection
-- Lightweight and easy-to-use CLI
+- **Public story downloads** — fetch stories from one or many usernames
+- **Watch mode** — periodically poll accounts for new uploads
+- **Batch & directory scans** — load usernames from a file or existing folders
+- **Metadata dumps** — optionally save story payloads as `.json` sidecars
+- **Concurrent transfers** — worker pool with configurable sleep intervals
+- **Clipboard helper** — detect and queue Snapchat story links
 
 ---
 
 ## Installation
 
-### Install from GitHub
+pip install git+https://github.com/RoyNederland/snapchat-dl.git
 
-```bash
-pip install git+https://github.com/carbonnl/snapchat-dl.git
-```
-
-> Linux/macOS users may want to add `--user` to avoid requiring `sudo`.
+> **Tip:** On Linux/macOS or PEP 668 environments, prefer `pipx` or a virtual environment (`--user` is also an option for plain `pip`).
 
 ---
 
 ## Quick Start
 
-Download stories from a username:
-
-```bash
-snapchat-dl username
-```
-
-Download stories from multiple users:
-
-```bash
-snapchat-dl user1 user2 user3
-```
-
-Monitor for new stories continuously:
-
-```bash
-snapchat-dl -u username
-```
-
-Save metadata as JSON:
-
-```bash
-snapchat-dl -d username
-```
+- Single account: `snapchat-dl username`
+- Multiple accounts: `snapchat-dl user1 user2 user3`
+- Watch for new stories: `snapchat-dl -u username`
+- Save story metadata as JSON: `snapchat-dl -d username`
 
 ---
 
 ## Usage
 
-```text
-usage: snapchat-dl [-h] [-c | -u] [-i BATCH_FILENAME]
-                   [-P DIRECTORY_PREFIX] [-s] [-d]
-                   [-l MAX_NUM_STORY] [-j MAX_WORKERS]
-                   [-t INTERVAL] [--sleep-interval INTERVAL]
-                   [-q]
-                   [username [username ...]]
-```
+usage: snapchat-dl [-h] [-c | -u] [-i BATCH_FILENAME] [-P DIRECTORY_PREFIX] [-s] [-d] [-l MAX_NUM_STORY] [-j MAX_WORKERS] [-t INTERVAL] [--sleep-interval INTERVAL] [-q] [username [username ...]]
 
-### Arguments
-
-| Argument | Description |
-|---|---|
-| `username` | One or more usernames to download stories from |
-| `-h, --help` | Show help message |
-| `-c, --scan-clipboard` | Scan clipboard for Snapchat story links |
-| `-u, --check-for-update` | Periodically check for new stories |
-| `-i, --batch-file` | Read usernames from a file |
-| `-P, --directory-prefix` | Set download directory |
-| `-s, --scan-from-prefix` | Scan usernames from directory names |
-| `-d, --dump-json` | Save metadata as JSON |
-| `-l, --limit-story` | Limit number of stories downloaded |
-| `-j, --max-concurrent-downloads` | Set concurrent download count |
-| `-t, --update-interval` | Interval for checking new stories |
-| `--sleep-interval` | Delay between downloads |
-| `-q, --quiet` | Suppress console output except errors |
+| Flag | Type | Description |
+| :--- | :--- | :--- |
+| `username` | positional | One or more usernames to download |
+| `-h, --help` | flag | Show help message and exit |
+| `-c, --scan-clipboard` | flag | Scan clipboard for Snapchat story links |
+| `-u, --check-for-update` | flag | Periodically check for new stories |
+| `-i, --batch-file` | path | Read usernames from a file |
+| `-P, --directory-prefix` | path | Base output directory |
+| `-s, --scan-from-prefix` | flag | Infer usernames from existing folder names |
+| `-d, --dump-json` | flag | Save metadata alongside media |
+| `-l, --limit-story` | int | Cap how many stories are downloaded |
+| `-j, --max-concurrent-downloads` | int | Number of worker threads |
+| `-t, --update-interval` | seconds | Polling interval for `-u` |
+| `--sleep-interval` | seconds | Delay between download requests |
+| `-q, --quiet` | flag | Suppress non-error logs |
 
 ---
 
 ## Examples
 
-### Download stories from a single account
-
-```bash
-snapchat-dl nasa
-```
-
-### Download using a batch file
-
-```bash
-snapchat-dl -i usernames.txt
-```
-
-### Limit downloads
-
-```bash
-snapchat-dl -l 5 username
-```
-
-### Set custom output directory
-
-```bash
-snapchat-dl -P ./downloads username
-```
+| Goal | Command |
+| :--- | :--- |
+| Single public account | `snapchat-dl nasa` |
+| Batch file | `snapchat-dl -i usernames.txt` |
+| Cap story count | `snapchat-dl -l 5 username` |
+| Custom output folder | `snapchat-dl -P ./downloads username` |
 
 ---
 
 ## Output Structure
 
-```text
-downloads/
-└── username/
-    ├── Images/
-    │   ├── image1.jpg
-    │   └── image2.jpg
-    │
-    └── Videos/
-        ├── video1.mp4
-        └── video2.mp4
-```
+- `<directory_prefix>/<username>/Images/2026-12-22_21-00-00_<snap_id>.jpg`
+- `<directory_prefix>/<username>/Images/2026-12-22_21-00-00_<snap_id>.jpg.json` (when `-d` / `dump_json=True`)
+- `<directory_prefix>/<username>/Videos/2026-12-22_21-00-00_<snap_id>.mp4`
+- `<directory_prefix>/<username>/Videos/2026-12-22_21-00-00_<snap_id>.mp4.json` (when `-d` / `dump_json=True`)
 
 ---
 
 ## License
 
-This project is licensed under the MIT License.
+Released under the [MIT License](LICENSE).
 
----
-
-## Disclaimer
-
-This project is intended for educational and archival purposes only.  
-Please respect Snapchat’s Terms of Service and content ownership rights.
+> **Disclaimer:** For educational and archival use only. Respect Snapchat's Terms of Service and applicable content rights.
